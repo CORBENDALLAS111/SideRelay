@@ -1,4 +1,5 @@
 mod archive;
+mod discovery;
 mod failure;
 mod pairing;
 mod signing;
