@@ -113,11 +113,37 @@ pub async fn pair(ip: IpAddr, session: &Session) -> Result<(RpPairingFile, PeerD
         .local_addr()
         .map_err(|_| "Не удалось получить порт")?
         .port();
-    session.emit(json!({"type":"advertise","name":record.identifier(),"port":port,"txt":info.mdns_txt_records(record.identifier())}));
-    session.progress("pairing", 0.05, "Выбери SideRelay на целевом устройстве");
-    tokio::time::timeout(Duration::from_secs(240), async {
+    let txt = json!(info.mdns_txt_records(record.identifier()));
+    session.emit(json!({"type":"advertise","name":record.identifier(),"port":port,"txt":&txt}));
+    session.progress("pairing", 0.05, "Открой конфиденциальность на целевом устройстве. Если режим разработчика появится, включи его и перезагрузи устройство.");
+    let directed = match crate::discovery::DirectedDiscovery::new(ip, port, record.identifier(), &txt).await {
+        Ok(discovery) => {
+            session.diagnostic("PAIR_DIRECT_READY");
+            Some(discovery)
+        }
+        Err(_) => {
+            session.diagnostic("PAIR_DIRECT_UNAVAILABLE");
+            None
+        }
+    };
+    let mut interval = tokio::time::interval(Duration::from_secs(2));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_send = None;
+    tokio::time::timeout(Duration::from_secs(480), async {
         loop {
-            let (socket, address) = listener.accept().await.map_err(|_| "Ошибка приёма соединения")?;
+            let (socket, address) = tokio::select! {
+                incoming = listener.accept() => incoming.map_err(|_| "Ошибка приёма соединения")?,
+                _ = interval.tick(), if directed.is_some() => {
+                    if let Some(discovery) = &directed {
+                        let sent = discovery.send().await.is_ok();
+                        if last_send != Some(sent) {
+                            session.diagnostic(if sent { "PAIR_DIRECT_SENT" } else { "PAIR_DIRECT_SEND_FAILED" });
+                            last_send = Some(sent);
+                        }
+                    }
+                    continue;
+                }
+            };
             if !eligible_peer(ip, address.ip()) {
                 session.diagnostic("PAIR_ADDRESS_MISMATCH");
                 session.progress("pairing", 0.05, "Проверь IP целевого устройства");
@@ -155,7 +181,7 @@ pub async fn pair(ip: IpAddr, session: &Session) -> Result<(RpPairingFile, PeerD
             session.emit(json!({"type":"pin_clear"}));
             session.progress("pairing", 0.05, "Выбери SideRelay ещё раз на целевом устройстве");
         }
-    }).await.map_err(|_| "Код не получен. Проверь IP и локальную сеть. В настройках выбери SideRelay заново; подробности — в диагностике.".to_string())?
+    }).await.map_err(|_| "Сопряжение не началось. Проверь IP и локальную сеть. Если режим разработчика скрыт, открой Setup для подготовки без компьютера.".to_string())?
     .map(|peer| (record, peer))
 }
 
