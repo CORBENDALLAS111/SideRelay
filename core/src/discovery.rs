@@ -46,12 +46,7 @@ fn record(
     Ok(())
 }
 
-fn packet(
-    id: &str,
-    port: u16,
-    txt: &[(String, String)],
-    ip: Ipv4Addr,
-) -> io::Result<Vec<u8>> {
+fn packet(id: &str, port: u16, txt: &[(String, String)], ip: Ipv4Addr) -> io::Result<Vec<u8>> {
     let service = name(&["_remotepairing-pairable-host", "_tcp", "local"])?;
     let instance = name(&[id, "_remotepairing-pairable-host", "_tcp", "local"])?;
     let hostname = format!("sr-{id}");
